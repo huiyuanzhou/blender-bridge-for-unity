@@ -23,6 +23,7 @@ bl_info = {
 _PORT = 35972
 _server = None
 _clients = {}
+_confirmed_targets = {}
 _importer = None
 
 
@@ -76,8 +77,11 @@ def _handle(client, line):
     elif line == "MATERIALS?":
         client.sendall(b"MATERIALS_V2\n")
     elif line == "TARGET?":
+        _confirmed_targets[client] = bpy.data.filepath
         client.sendall(((bpy.data.filepath or "(unsaved)") + "\n").encode())
     elif line.startswith("APPEND|"):
+        if _confirmed_targets.get(client, bpy.data.filepath) != bpy.data.filepath:
+            raise ValueError("Destination file changed. Retry with the intended file open")
         path = _append_path(line[7:])
         if bpy.context.mode != "OBJECT":
             raise ValueError("Switch the destination Blender window to Object Mode, then retry")
@@ -101,6 +105,7 @@ def _disconnect_clients(_=None):
     for client in tuple(_clients):
         client.close()
     _clients.clear()
+    _confirmed_targets.clear()
 
 
 def _poll():
@@ -146,6 +151,7 @@ def _poll():
             traceback.print_exc()
         client.close()
         _clients.pop(client, None)
+        _confirmed_targets.pop(client, None)
     return 0.05
 
 

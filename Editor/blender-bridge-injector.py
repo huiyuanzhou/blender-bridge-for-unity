@@ -36,9 +36,16 @@ _BRIDGE_POSITION_EPSILON = 1e-5
 _BRIDGE_BAKED_STATIC_MARKER = "unity_bridge_baked_static_transform_v1"
 
 # Unity connects here to import into this Blender instead of spawning a new process.
-_bridge_cmd_queue: "queue.Queue[tuple[str, str]]" = queue.Queue()
+_bridge_cmd_queue = queue.Queue()
 _bridge_server_started = False
 _bridge_timer_registered = False
+_bridge_target = ("(unsaved)", 0)
+
+
+@bpy.app.handlers.persistent
+def _bridge_file_changing(_):
+    global _bridge_target
+    _bridge_target = ("", _bridge_target[1] + 1)
 
 
 def _plog(msg: str) -> None:
@@ -117,11 +124,16 @@ def _bring_window_to_front() -> None:
 
 def _bridge_process_queue():
     """Runs on the main thread; one import per tick."""
+    global _bridge_target
+    _bridge_target = (bpy.data.filepath or "(unsaved)", _bridge_target[1])
     try:
-        command, path = _bridge_cmd_queue.get_nowait()
+        command, path, target = _bridge_cmd_queue.get_nowait()
     except queue.Empty:
         return 0.05
     try:
+        if command == "APPEND" and target != _bridge_target:
+            print("BLENDER_BRIDGE_WARN: skipped append because the active file changed")
+            return 0.05
         _bring_window_to_front()
         _run_unity_load(path, append=command == "APPEND")
     except Exception as ex:
@@ -148,6 +160,7 @@ def _bridge_accept_loop(port: int):
         try:
             conn.settimeout(60.0)
             buffer = b""
+            target = _bridge_target
             while True:
                 chunk = conn.recv(65536)
                 if not chunk:
@@ -162,17 +175,21 @@ def _bridge_accept_loop(port: int):
                         conn.sendall(b"PONG\n")
                     elif line == "MATERIALS?":
                         conn.sendall(b"MATERIALS_V2\n")
+                    elif line == "TARGET?":
+                        conn.sendall((target[0] + "\n").encode("utf-8"))
                     elif line.startswith("IMPORT|"):
                         raw = os.path.normpath(line[7:].strip())
                         if raw and os.path.isfile(raw):
-                            _bridge_cmd_queue.put(("IMPORT", raw))
+                            _bridge_cmd_queue.put(("IMPORT", raw, None))
                             conn.sendall(b"OK\n")
                         else:
                             conn.sendall(b"ERR|bad path\n")
                     elif line.startswith("APPEND|"):
                         raw = os.path.normpath(line[7:].strip())
-                        if raw and os.path.isfile(raw):
-                            _bridge_cmd_queue.put(("APPEND", raw))
+                        if not target[0] or target != _bridge_target:
+                            conn.sendall(b"ERR|destination file changed\n")
+                        elif raw and os.path.isfile(raw):
+                            _bridge_cmd_queue.put(("APPEND", raw, target))
                             conn.sendall(b"OK\n")
                         else:
                             conn.sendall(b"ERR|bad path\n")
@@ -203,6 +220,7 @@ def _ensure_bridge_server():
         port = 35971
     threading.Thread(target=_bridge_accept_loop, args=(port,), daemon=True).start()
     if not _bridge_timer_registered:
+        bpy.app.handlers.load_pre.append(_bridge_file_changing)
         bpy.app.timers.register(_bridge_process_queue, first_interval=0.05, persistent=True)
         _bridge_timer_registered = True
 
@@ -1478,7 +1496,7 @@ def _apply_unity_metallic(material, entry, helpers):
         print(f"BLENDER_BRIDGE_WARN: missing Metallicmap {path!r}")
         return
     image = bpy.data.images.load(path, check_existing=True)
-    if image.colorspace_settings.name != 'Non-Color' and image.users:
+    if image.users and (image.colorspace_settings.name != 'Non-Color' or image.alpha_mode != 'CHANNEL_PACKED'):
         image = image.copy()
     image.colorspace_settings.name = 'Non-Color'
     image.alpha_mode = 'CHANNEL_PACKED'
@@ -1518,6 +1536,15 @@ def _apply_unity_materials(request, objects=None):
             # Some importers omit an empty export root. Never resolve duplicate leaves by name.
             exact = [b for b in bindings if len(b.get('exported_object_path', b['object_path'])) >= len(names)
                      and b.get('exported_object_path', b['object_path'])[-len(names):] == names]
+        if not exact and objects is not None:
+            # Blender uniquifies names in a populated scene. Keep literal path matches first.
+            def matches_name(actual, expected):
+                prefix, dot, suffix = actual.rpartition(".")
+                return actual == expected or (dot and prefix == expected and len(suffix) >= 3 and suffix.isdigit())
+            for candidate in bindings:
+                path = candidate.get('exported_object_path', candidate['object_path'])
+                if len(path) >= len(names) and all(matches_name(a, e) for a, e in zip(names, path[-len(names):])):
+                    exact.append(candidate)
         binding = exact[0] if len(exact) == 1 else None
         for index, slot in enumerate(obj.material_slots):
             material = source_slots[obj][index]
