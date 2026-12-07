@@ -6,7 +6,7 @@
 
 Open `.FBX`, `.OBJ`, `.DAE`, and Unity Mesh (`.mesh` / `.asset`) assets in Blender from Unity, then export straight back to the original asset. Ctrl+S in Blender is overridden so saving writes to the Unity project file instead of a `.blend`.
 
-**Version:** 0.1.20 · **Unity:** 2022.3+ · **Platform:** Windows
+**Version:** 0.1.20-project-fbx · **Unity:** 2022.3+ · **Platform:** Windows
 
 ## Installing
 
@@ -15,11 +15,11 @@ Open `.FBX`, `.OBJ`, `.DAE`, and Unity Mesh (`.mesh` / `.asset`) assets in Blend
 3. Choose **Add package from git URL**
 4. Enter:
   ```
-   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20
+   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20-project-fbx
   ```
 5. Done — configure your Blender path (see [Configuration](#configuration)).
 
-If the project contains a manual copy of FBX Exporter or Autodesk FBX SDK under `Assets`, back up any local changes and migrate those copies to Package Manager before upgrading. Keeping both copies causes duplicate assemblies.
+This variant uses the FBX Exporter, Autodesk FBX SDK and Timeline already supplied by the project. For new projects that need these dependencies installed automatically, use the standard `v0.1.20` tag.
 
 ## Quick start
 
@@ -58,7 +58,7 @@ If the project contains a manual copy of FBX Exporter or Autodesk FBX SDK under 
 | -------------------- | --------------------------------------------------------------------------------------------------------- |
 | **Windows**          | Editor integration uses Windows process and window APIs                                                   |
 | **Blender 5.x**      | Default path targets Blender 5.1; other versions can be selected in Project Settings                     |
-| **Unity FBX Exporter** | Unity Package Manager installs FBX Exporter 5.1.6 with Blender Bridge for hierarchy export. |
+| **Unity FBX Exporter** | The project must supply the editor assembly `Unity.Formats.Fbx.Editor`. |
 | **Better FBX addon** | Strongly recommended for FBX (especially ASCII FBX and correct normals). Built-in FBX is used as fallback |
 
 
@@ -142,7 +142,7 @@ MIT
 
 在 Unity 中双击 `.FBX`、`.OBJ`、`.DAE`、Unity Mesh（`.mesh` / `.asset`）资产即可用 Blender 打开编辑；保存时直接写回 Unity 项目里的原文件，而不是存成 `.blend`。Blender 中的 **Ctrl+S** 已被桥接脚本接管。
 
-**版本：** 0.1.20 · **Unity：** 2022.3+ · **平台：** Windows
+**版本：** 0.1.20-project-fbx · **Unity：** 2022.3+ · **平台：** Windows
 
 ## 安装
 
@@ -151,11 +151,11 @@ MIT
 3. 选择 **Add package from git URL**（从 Git URL 添加包）
 4. 填入：
   ```
-   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20
+   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20-project-fbx
   ```
 5. 完成。记得配置 Blender 路径（见下方 [配置说明](#配置说明)）。
 
-如果项目的 `Assets` 下已有手动放入的 FBX Exporter 或 Autodesk FBX SDK，请先备份本地改动，将这些包迁移到 Package Manager，再升级 Blender Bridge。两份同时存在会导致程序集重名。
+此版本使用工程已有的 FBX Exporter、Autodesk FBX SDK 和 Timeline。需要自动安装这些依赖的新工程可使用标准版标签 `v0.1.20`。
 
 ## 快速上手
 
@@ -192,7 +192,7 @@ MIT
 | ----------------- | ----------------------------------------- |
 | **Windows**       | 编辑器集成依赖 Windows 进程与窗口 API                 |
 | **Blender 5.x**   | 默认路径为 Blender 5.1；其他版本可在 Project Settings 中选择 |
-| **Unity FBX Exporter** | Unity Package Manager 会随 Blender Bridge 自动安装层级导出所需的 FBX Exporter 5.1.6。 |
+| **Unity FBX Exporter** | 工程需要提供编辑器程序集 `Unity.Formats.Fbx.Editor`。 |
 | **Better FBX 插件** | 强烈建议安装（ASCII FBX 与法线一致性尤其需要）；未安装时使用内置 FBX |
 
 
