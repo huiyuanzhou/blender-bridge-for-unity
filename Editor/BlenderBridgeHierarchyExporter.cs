@@ -36,6 +36,28 @@ internal static class BlenderBridgeHierarchyExporter
         BlenderBridgeProcessor.OpenInBlender($"Hierarchy: {root.name}", exportPath, root, true);
     }
 
+    [Shortcut("Blender Bridge/Append Selected Hierarchy to Current Blender", KeyCode.F9,
+        ShortcutModifiers.Shift | ShortcutModifiers.Alt)]
+    private static void AppendSelectedHierarchy()
+    {
+        GameObject root = Selection.activeGameObject;
+        if (!IsValidSceneGameObject(root))
+        {
+            Debug.LogError(
+                "[BlenderBridge] Select a GameObject from a loaded scene or Prefab Mode before appending its hierarchy.");
+            return;
+        }
+
+        if (!TryExportHierarchy(root, out string exportPath, out string error))
+        {
+            Debug.LogError($"[BlenderBridge] Could not export hierarchy '{root.name}': {error}");
+            return;
+        }
+
+        Debug.Log($"[BlenderBridge] Appending hierarchy '{root.name}' from '{exportPath}'.");
+        BlenderBridgeProcessor.AppendToRunningBlender($"Hierarchy: {root.name}", exportPath, root, true);
+    }
+
     [MenuItem(GameObjectMenuPath, false, 49)]
     private static void OpenSelectedHierarchyFromGameObjectMenu()
     {

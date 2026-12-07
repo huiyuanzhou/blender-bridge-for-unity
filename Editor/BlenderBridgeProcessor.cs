@@ -218,12 +218,41 @@ public static class BlenderBridgeProcessor
         StartBlenderWithArguments(blenderPath, arguments, pythonScript);
     }
 
+    internal static bool AppendToRunningBlender(string assetPath, string modelFullPath, GameObject materialRoot = null, bool exportedHierarchy = false)
+    {
+        try
+        {
+            modelFullPath = BlenderBridgeMaterials.CreateImportRequest(materialRoot, modelFullPath, exportedHierarchy);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[BlenderBridge] Could not transfer material metadata: {ex.Message}");
+        }
+
+        string appendResult = TrySendImportToRunningBlenderWithRetries(modelFullPath, "APPEND");
+        if (appendResult == "OK")
+        {
+            TryBringBlenderToForeground();
+            if (DEBUG)
+            {
+                Debug.Log($"Blender bridge: appended into existing Blender — '{assetPath}'");
+            }
+            return true;
+        }
+
+        Debug.LogError(
+            $"[BlenderBridge] Could not append '{assetPath}' to the current Blender file. " +
+            "Open the target file through Blender Bridge first so its bridge server is running. " +
+            $"Details: {appendResult}");
+        return false;
+    }
+
     /// <summary>
     /// If a Blender window started by this bridge is still running, it listens on 127.0.0.1:BridgeListenPort.
     /// Retries so a second double-click while the first Blender is still starting does not open a second window.
     /// </summary>
     /// <returns>"OK", null/empty when no listener, or an error token such as "ERR|bad path".</returns>
-    private static string TrySendImportToRunningBlenderWithRetries(string modelFullPath)
+    private static string TrySendImportToRunningBlenderWithRetries(string modelFullPath, string command = "IMPORT")
     {
         float now = Time.realtimeSinceStartup;
         bool aggressive = _lastBlenderSpawnRealtime >= 0f
@@ -233,7 +262,7 @@ public static class BlenderBridgeProcessor
 
         for (int round = 0; round < maxRounds; round++)
         {
-            string result = TrySendImportToRunningBlenderOnce(modelFullPath);
+            string result = TrySendImportToRunningBlenderOnce(modelFullPath, command);
             if (result == "OK")
             {
                 return "OK";
@@ -253,7 +282,7 @@ public static class BlenderBridgeProcessor
         return lastError ?? "TIMEOUT";
     }
 
-    private static string TrySendImportToRunningBlenderOnce(string modelFullPath)
+    private static string TrySendImportToRunningBlenderOnce(string modelFullPath, string command)
     {
         try
         {
@@ -284,7 +313,7 @@ public static class BlenderBridgeProcessor
                         if (ReadUtf8Line(stream).Trim() != "MATERIALS_V2") return "material import requires a new Blender window";
                     }
 
-                    WriteUtf8Line(stream, "IMPORT|" + modelFullPath);
+                    WriteUtf8Line(stream, command + "|" + modelFullPath);
                     string ack = ReadUtf8Line(stream).Trim();
                     return ack == "OK" ? "OK" : ack;
                 }

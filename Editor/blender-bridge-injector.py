@@ -38,7 +38,7 @@ _BRIDGE_POSITION_EPSILON = 1e-5
 _BRIDGE_BAKED_STATIC_MARKER = "unity_bridge_baked_static_transform_v1"
 
 # Unity connects here to import into this Blender instead of spawning a new process.
-_bridge_cmd_queue: "queue.Queue[str]" = queue.Queue()
+_bridge_cmd_queue: "queue.Queue[tuple[str, str]]" = queue.Queue()
 _bridge_server_started = False
 _bridge_timer_registered = False
 
@@ -120,12 +120,12 @@ def _bring_window_to_front() -> None:
 def _bridge_process_queue():
     """Runs on the main thread; one import per tick."""
     try:
-        path = _bridge_cmd_queue.get_nowait()
+        command, path = _bridge_cmd_queue.get_nowait()
     except queue.Empty:
         return 0.05
     try:
         _bring_window_to_front()
-        _run_unity_load(path)
+        _run_unity_load(path, append=command == "APPEND")
     except Exception as ex:
         print(f"BLENDER_BRIDGE_ERROR: queued import failed for {path!r}: {ex}")
     return 0.05
@@ -167,7 +167,14 @@ def _bridge_accept_loop(port: int):
                     elif line.startswith("IMPORT|"):
                         raw = os.path.normpath(line[7:].strip())
                         if raw and os.path.isfile(raw):
-                            _bridge_cmd_queue.put(raw)
+                            _bridge_cmd_queue.put(("IMPORT", raw))
+                            conn.sendall(b"OK\n")
+                        else:
+                            conn.sendall(b"ERR|bad path\n")
+                    elif line.startswith("APPEND|"):
+                        raw = os.path.normpath(line[7:].strip())
+                        if raw and os.path.isfile(raw):
+                            _bridge_cmd_queue.put(("APPEND", raw))
                             conn.sendall(b"OK\n")
                         else:
                             conn.sendall(b"ERR|bad path\n")
@@ -644,6 +651,11 @@ def _export_baked_static_fbx_for_unity(filepath: str) -> bool:
         bpy.context.scene.collection.objects.link(temp_obj)
 
         bpy.ops.object.select_all(action="DESELECT")
+        if append:
+            for obj in imported_objects:
+                obj.select_set(True)
+            if imported_objects:
+                bpy.context.view_layer.objects.active = imported_objects[0]
         temp_obj.select_set(True)
         bpy.context.view_layer.objects.active = temp_obj
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
@@ -1489,7 +1501,7 @@ def _apply_unity_metallic(material, entry, helpers):
         _texture_uv_transform(material, group.inputs['Color'].links[0].from_node, texture)
 
 
-def _apply_unity_materials(request):
+def _apply_unity_materials(request, objects=None):
     """Use renderer slots first; names are a fallback only when unambiguous."""
     helpers = _material_helpers()
     records = {entry["id"]: entry for entry in request["materials"]}
@@ -1498,7 +1510,8 @@ def _apply_unity_materials(request):
     for entry in records.values():
         by_name.setdefault(entry["name"], []).append(entry)
     applied = {}
-    imported = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
+    imported = [obj for obj in (objects if objects is not None else bpy.context.scene.objects)
+                if obj.type == 'MESH']
     source_slots = {obj: [slot.material for slot in obj.material_slots] for obj in imported}
     for obj in imported:
         names = []
@@ -1549,7 +1562,7 @@ class UnityModelExporter:
         self.filename = os.path.basename(model_path)
         self.extension = _resolve_model_format(model_path)
 
-    def load_model(self):
+    def load_model(self, append=False):
         self.model_path = os.path.normpath(self.model_path)
         material_request = None
         if self.model_path.lower().endswith('.bridge-import'):
@@ -1575,9 +1588,11 @@ class UnityModelExporter:
         if bpy.context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
-        bpy.ops.object.select_all(action="SELECT")
-        bpy.ops.object.delete(use_global=False)
-        _plog("startup scene cleared")
+        existing_object_ids = {obj.as_pointer() for obj in bpy.context.scene.objects}
+        if not append:
+            bpy.ops.object.select_all(action="SELECT")
+            bpy.ops.object.delete(use_global=False)
+            _plog("startup scene cleared")
 
         if self.extension == ".fbx":
             if not _import_fbx_better_or_builtin(self.model_path):
@@ -1595,26 +1610,38 @@ class UnityModelExporter:
             print(f"Unsupported format '{self.extension}'")
             return
 
+        imported_objects = [obj for obj in bpy.context.scene.objects
+                            if obj.as_pointer() not in existing_object_ids]
+        if append and not imported_objects:
+            print(f"BLENDER_BRIDGE_ERROR: append imported no objects for '{self.filename}'")
+            return
+
         _plog("import finished")
 
-        bpy.context.scene["unity_model_path"] = self.model_path
-        bpy.context.scene["unity_model_format"] = self.extension
+        if not append:
+            bpy.context.scene["unity_model_path"] = self.model_path
+            bpy.context.scene["unity_model_format"] = self.extension
         requires_baked_static_export = requires_baked_static_export or any(
             bool(obj.get(_BRIDGE_BAKED_STATIC_MARKER, False))
             for obj in bpy.context.scene.objects
         )
-        bpy.context.scene["unity_bridge_requires_baked_static_export"] = (
-            requires_baked_static_export
-        )
+        if not append or requires_baked_static_export:
+            bpy.context.scene["unity_bridge_requires_baked_static_export"] = (
+                requires_baked_static_export
+            )
 
         bpy.context.tool_settings.mesh_select_mode = (False, False, True)
-        bpy.ops.object.select_all(action="SELECT")
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in imported_objects:
+            obj.select_set(True)
+        if imported_objects:
+            bpy.context.view_layer.objects.active = imported_objects[0]
 
         if LOAD_TEXTURES:
             self.apply_textures()
 
         if material_request:
-            _apply_unity_materials(material_request)
+            _apply_unity_materials(material_request, imported_objects if append else None)
 
         if not _SKIP_VIEW_FRAME:
             screen = bpy.context.screen
@@ -1638,6 +1665,10 @@ class UnityModelExporter:
                         print(f"BLENDER_BRIDGE_WARN: view_selected failed: {ex}")
 
         bpy.ops.object.select_all(action="DESELECT")
+        if append:
+            for obj in imported_objects:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = imported_objects[0]
 
         try:
             bpy.ops.ed.undo_history_clear()
@@ -1647,7 +1678,8 @@ class UnityModelExporter:
                 print(f"[BRIDGE_PROFILE] undo_history_clear skipped: {ex}")
 
         _plog("load_model end")
-        _capture_transform_baseline()
+        if not append:
+            _capture_transform_baseline()
         print(f"Loaded '{self.filename}'")
 
     def apply_textures(self):
@@ -1836,15 +1868,15 @@ def _load_injector_module_from_disk():
     return mod
 
 
-def _run_unity_load(model_path: str):
+def _run_unity_load(model_path: str, append=False):
     model_path = os.path.normpath(model_path)
     hot_reload = os.environ.get("BLENDER_BRIDGE_HOT_RELOAD", "").lower() in ("1", "true", "yes")
     if hot_reload:
         mod = _load_injector_module_from_disk()
         if mod is not None and hasattr(mod, "UnityModelExporter"):
-            mod.UnityModelExporter(model_path).load_model()
+            mod.UnityModelExporter(model_path).load_model(append=append)
             return None
-    UnityModelExporter(model_path).load_model()
+    UnityModelExporter(model_path).load_model(append=append)
     return None
 
 
