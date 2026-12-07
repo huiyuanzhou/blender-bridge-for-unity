@@ -18,6 +18,8 @@ public static class BlenderBridgeProcessor
 
     /// <summary>Must match blender-bridge-injector default BRIDGE_BLENDER_PORT.</summary>
     private const int BridgeListenPort = 35971;
+    private const int AppendReceiverPort = 35972;
+    private const string NoListener = "No listener";
 
     /// <summary>Per attempt; first Blender may need several seconds before Python binds the port.</summary>
     private const int BridgeConnectTimeoutMs = 350;
@@ -229,10 +231,15 @@ public static class BlenderBridgeProcessor
             Debug.LogWarning($"[BlenderBridge] Could not transfer material metadata: {ex.Message}");
         }
 
-        string appendResult = TrySendImportToRunningBlenderWithRetries(modelFullPath, "APPEND");
+        string appendResult = TrySendImportToRunningBlenderOnce(modelFullPath, "APPEND", AppendReceiverPort);
+        if (appendResult == NoListener)
+        {
+            appendResult = TrySendImportToRunningBlenderOnce(modelFullPath, "APPEND", BridgeListenPort);
+        }
+        if (appendResult == "CANCELLED")
+            return false;
         if (appendResult == "OK")
         {
-            TryBringBlenderToForeground();
             if (DEBUG)
             {
                 Debug.Log($"Blender bridge: appended into existing Blender — '{assetPath}'");
@@ -242,7 +249,7 @@ public static class BlenderBridgeProcessor
 
         Debug.LogError(
             $"[BlenderBridge] Could not append '{assetPath}' to the current Blender file. " +
-            "Open the target file through Blender Bridge first so its bridge server is running. " +
+            "For a normally opened .blend, enable Blender Bridge Append Receiver in Blender Preferences > Add-ons. " +
             $"Details: {appendResult}");
         return false;
     }
@@ -252,7 +259,7 @@ public static class BlenderBridgeProcessor
     /// Retries so a second double-click while the first Blender is still starting does not open a second window.
     /// </summary>
     /// <returns>"OK", null/empty when no listener, or an error token such as "ERR|bad path".</returns>
-    private static string TrySendImportToRunningBlenderWithRetries(string modelFullPath, string command = "IMPORT")
+    private static string TrySendImportToRunningBlenderWithRetries(string modelFullPath)
     {
         float now = Time.realtimeSinceStartup;
         bool aggressive = _lastBlenderSpawnRealtime >= 0f
@@ -262,7 +269,7 @@ public static class BlenderBridgeProcessor
 
         for (int round = 0; round < maxRounds; round++)
         {
-            string result = TrySendImportToRunningBlenderOnce(modelFullPath, command);
+            string result = TrySendImportToRunningBlenderOnce(modelFullPath, "IMPORT", BridgeListenPort);
             if (result == "OK")
             {
                 return "OK";
@@ -282,19 +289,24 @@ public static class BlenderBridgeProcessor
         return lastError ?? "TIMEOUT";
     }
 
-    private static string TrySendImportToRunningBlenderOnce(string modelFullPath, string command)
+    private static string TrySendImportToRunningBlenderOnce(string modelFullPath, string command, int port)
     {
+        bool connected = false;
         try
         {
             using (TcpClient client = new TcpClient())
             {
-                IAsyncResult ar = client.BeginConnect("127.0.0.1", BridgeListenPort, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(TimeSpan.FromMilliseconds(BridgeConnectTimeoutMs)))
+                IAsyncResult ar = client.BeginConnect("127.0.0.1", port, null, null);
+                using (var waitHandle = ar.AsyncWaitHandle)
                 {
-                    return null;
+                    if (!waitHandle.WaitOne(TimeSpan.FromMilliseconds(BridgeConnectTimeoutMs)))
+                        // No protocol bytes have been sent. Windows may report a closed
+                        // loopback port only after the short connect deadline.
+                        return command == "APPEND" ? NoListener : null;
                 }
 
                 client.EndConnect(ar);
+                connected = true;
                 client.ReceiveTimeout = BridgeIoTimeoutMs;
                 client.SendTimeout = BridgeIoTimeoutMs;
 
@@ -307,10 +319,20 @@ public static class BlenderBridgeProcessor
                         return $"unexpected pong: {pong}";
                     }
 
+                    if (command == "APPEND" && HasMultipleBlenderWindows())
+                    {
+                        WriteUtf8Line(stream, "TARGET?");
+                        string target = ReadUtf8Line(stream);
+                        if (target != "(unsaved)" && !Path.IsPathRooted(target))
+                            return "Several Blender instances are open and this receiver cannot identify the destination";
+                        if (!EditorUtility.DisplayDialog("Blender Bridge", $"Append the hierarchy to {target}?", "Append", "Cancel"))
+                            return "CANCELLED";
+                    }
+
                     if (modelFullPath.EndsWith(".bridge-import", StringComparison.OrdinalIgnoreCase))
                     {
                         WriteUtf8Line(stream, "MATERIALS?");
-                        if (ReadUtf8Line(stream).Trim() != "MATERIALS_V2") return "material import requires a new Blender window";
+                        if (ReadUtf8Line(stream).Trim() != "MATERIALS_V2") return "Receiver does not support Unity material metadata";
                     }
 
                     WriteUtf8Line(stream, command + "|" + modelFullPath);
@@ -319,14 +341,36 @@ public static class BlenderBridgeProcessor
                 }
             }
         }
+        catch (SocketException ex) when (command == "APPEND" && !connected && ex.SocketErrorCode == SocketError.ConnectionRefused)
+        {
+            return NoListener;
+        }
         catch (Exception ex)
         {
             if (DEBUG)
             {
                 Debug.Log($"Blender bridge: listener not ready ({ex.GetType().Name})");
             }
-            return null;
+            return command == "APPEND" ? ex.Message : null;
         }
+    }
+
+    private static bool HasMultipleBlenderWindows()
+    {
+        int visibleProcesses = 0;
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("blender"))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.MainWindowHandle != IntPtr.Zero)
+                        visibleProcesses++;
+                }
+                catch (InvalidOperationException) { } // Closed during enumeration.
+            }
+        }
+        return visibleProcesses > 1;
     }
 
     private static void WriteUtf8Line(NetworkStream stream, string line)

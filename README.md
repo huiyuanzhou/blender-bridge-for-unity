@@ -6,7 +6,7 @@
 
 Open `.FBX`, `.OBJ`, `.DAE`, and Unity Mesh (`.mesh` / `.asset`) assets in Blender from Unity, then export straight back to the original asset. Ctrl+S in Blender is overridden so saving writes to the Unity project file instead of a `.blend`.
 
-**Version:** 0.1.20 · **Unity:** 2022.3+ · **Platform:** Windows
+**Version:** 0.1.21 · **Unity:** 2022.3+ · **Platform:** Windows
 
 ## Installing
 
@@ -15,11 +15,11 @@ Open `.FBX`, `.OBJ`, `.DAE`, and Unity Mesh (`.mesh` / `.asset`) assets in Blend
 3. Choose **Add package from git URL**
 4. Enter:
   ```
-   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20
+   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.21
   ```
 5. Done — configure your Blender path (see [Configuration](#configuration)).
 
-If the project contains a manual copy of FBX Exporter or Autodesk FBX SDK under `Assets`, back up any local changes and migrate those copies to Package Manager before upgrading. Keeping both copies causes duplicate assemblies.
+For projects that already supply FBX Exporter, Autodesk FBX SDK and Timeline under `Assets`, use the `v0.1.21-project-fbx` tag to reuse those assemblies.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ If the project contains a manual copy of FBX Exporter or Autodesk FBX SDK under 
 2. For an asset round-trip, double-click an `.fbx`, `.obj`, `.dae`, `.mesh`, or Mesh `.asset` in the Unity Project window, edit it in Blender, then press **Ctrl+S** or use **File → Export → … (back to original Unity asset)**.
 3. For a scene hierarchy, select its root GameObject in the Unity Hierarchy, and press **Shift+F9**. You can also use **GameObject → Blender Bridge → Open Hierarchy in Blender**. In Prefab Mode, select the prefab root or any child to export that object and its descendants.
 4. Edit the exported hierarchy in Blender. This workflow opens a temporary FBX under `Library/BlenderBridge/Hierarchy`; saving it updates that temporary file only and does not modify the Unity scene.
-5. To add a selected hierarchy to the currently open Bridge-enabled Blender file, press **Shift+Alt+F9**. This requires that the target file was opened through Blender Bridge and keeps the existing Blender scene intact.
+5. To append to a normally opened `.blend`, download **blender_bridge_append_receiver.zip** from the [release](https://github.com/huiyuanzhou/blender-bridge-for-unity/releases/tag/v0.1.21). In Blender, use **Preferences → Add-ons → Install from Disk** and enable **Blender Bridge Append Receiver** once. With the target in Object Mode, select the hierarchy in Unity and press **Shift+Alt+F9**. The imported hierarchy is selected. Use the normal Blender save command to keep it in your working file.
 
 ## Features
 
@@ -142,7 +142,7 @@ MIT
 
 在 Unity 中双击 `.FBX`、`.OBJ`、`.DAE`、Unity Mesh（`.mesh` / `.asset`）资产即可用 Blender 打开编辑；保存时直接写回 Unity 项目里的原文件，而不是存成 `.blend`。Blender 中的 **Ctrl+S** 已被桥接脚本接管。
 
-**版本：** 0.1.20 · **Unity：** 2022.3+ · **平台：** Windows
+**版本：** 0.1.21 · **Unity：** 2022.3+ · **平台：** Windows
 
 ## 安装
 
@@ -151,11 +151,11 @@ MIT
 3. 选择 **Add package from git URL**（从 Git URL 添加包）
 4. 填入：
   ```
-   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.20
+   https://github.com/huiyuanzhou/blender-bridge-for-unity.git#v0.1.21
   ```
 5. 完成。记得配置 Blender 路径（见下方 [配置说明](#配置说明)）。
 
-如果项目的 `Assets` 下已有手动放入的 FBX Exporter 或 Autodesk FBX SDK，请先备份本地改动，将这些包迁移到 Package Manager，再升级 Blender Bridge。两份同时存在会导致程序集重名。
+如果项目的 `Assets` 下已有 FBX Exporter、Autodesk FBX SDK 和 Timeline，请使用 `v0.1.21-project-fbx` 标签沿用工程已有的程序集。
 
 ## 快速上手
 
@@ -163,7 +163,7 @@ MIT
 2. 资产往返流程：在 Unity **Project** 窗口双击 `.fbx`、`.obj`、`.dae`、`.mesh` 或 Mesh 类型的 `.asset`，在 Blender 中编辑后按 **Ctrl+S** 或使用 **File → Export → … (back to original Unity asset)**。
 3. 场景层级流程：在 Unity **Hierarchy** 中选中根 GameObject，然后按 **Shift+F9**。也可以使用 **GameObject → Blender Bridge → Open Hierarchy in Blender**。在预制体编辑模式下，也可以选中预制体根物体或任意子物体，导出该物体及其后代。
 4. 在 Blender 中编辑导出的层级。该流程会在 `Library/BlenderBridge/Hierarchy` 下打开临时 FBX；保存只会更新这个临时文件，不会修改 Unity 场景。
-5. 如果要把选中的层级追加到当前已打开的 Bridge Blender 文件中，按 **Shift+Alt+F9**。目标文件需要通过 Blender Bridge 打开，该操作会保留现有 Blender 场景。
+5. 要追加到平时直接打开的 `.blend`，从[发布页](https://github.com/huiyuanzhou/blender-bridge-for-unity/releases/tag/v0.1.21)下载 **blender_bridge_append_receiver.zip**。在 Blender 的「偏好设置 → 插件 → 从磁盘安装」中安装并启用 **Blender Bridge Append Receiver**。首次设置后，将目标文件切到物体模式，在 Unity 选中层级按 **Shift+Alt+F9**。新对象会被选中，按 Blender 原有的保存快捷键即可保存到工作文件。
 
 ## 功能特性
 

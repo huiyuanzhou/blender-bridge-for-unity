@@ -11,8 +11,6 @@ import time
 
 from mathutils import Matrix
 
-bpy.context.preferences.view.show_splash = False
-
 LOAD_TEXTURES = False
 TEXTURE_PATH = r""
 TEXTURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tga", ".bmp"]
@@ -463,7 +461,7 @@ def _better_fbx_import_kwargs(path: str) -> dict:
     return kwargs
 
 
-def _finalize_imported_normals_for_unity(asset_path: str) -> None:
+def _finalize_imported_normals_for_unity(asset_path: str, imported_objects) -> None:
     """
     Unity Import: keep FBX custom corner normals — remove stray sharp edges.
     Unity Calculate/None: angle-based smooth shading when custom normals are absent.
@@ -480,7 +478,7 @@ def _finalize_imported_normals_for_unity(asset_path: str) -> None:
     if prev_mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
 
-    for obj in bpy.context.scene.objects:
+    for obj in imported_objects:
         if obj.type != "MESH" or obj.data is None or not obj.data.polygons:
             continue
 
@@ -556,6 +554,7 @@ def _import_fbx_via_better(path: str) -> bool:
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     import_kwargs = _better_fbx_import_kwargs(path)
+    before = set(bpy.context.scene.objects)
     ret = bpy.ops.better_import.fbx(**import_kwargs)
     if ret != {"FINISHED"}:
         print(f"BLENDER_BRIDGE_WARN: better_import.fbx returned {ret!r}")
@@ -566,7 +565,7 @@ def _import_fbx_via_better(path: str) -> bool:
         f"unity={unity_mode} better_normal={import_kwargs['my_import_normal']} "
         f"angle={import_kwargs['my_angle']} edge={import_kwargs['my_edge_smoothing']}"
     )
-    _finalize_imported_normals_for_unity(path)
+    _finalize_imported_normals_for_unity(path, [obj for obj in bpy.context.scene.objects if obj not in before])
     _plog("import via Better FBX (better_import.fbx)")
     return True
 
@@ -651,11 +650,6 @@ def _export_baked_static_fbx_for_unity(filepath: str) -> bool:
         bpy.context.scene.collection.objects.link(temp_obj)
 
         bpy.ops.object.select_all(action="DESELECT")
-        if append:
-            for obj in imported_objects:
-                obj.select_set(True)
-            if imported_objects:
-                bpy.context.view_layer.objects.active = imported_objects[0]
         temp_obj.select_set(True)
         bpy.context.view_layer.objects.active = temp_obj
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
@@ -1588,7 +1582,7 @@ class UnityModelExporter:
         if bpy.context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
-        existing_object_ids = {obj.as_pointer() for obj in bpy.context.scene.objects}
+        existing_object_ids = {obj.as_pointer() for obj in bpy.context.scene.objects} if append else set()
         if not append:
             bpy.ops.object.select_all(action="SELECT")
             bpy.ops.object.delete(use_global=False)
@@ -1613,22 +1607,25 @@ class UnityModelExporter:
         imported_objects = [obj for obj in bpy.context.scene.objects
                             if obj.as_pointer() not in existing_object_ids]
         if append and not imported_objects:
-            print(f"BLENDER_BRIDGE_ERROR: append imported no objects for '{self.filename}'")
-            return
+            raise RuntimeError(f"No objects imported from '{self.filename}'")
 
         _plog("import finished")
 
-        if not append:
-            bpy.context.scene["unity_model_path"] = self.model_path
-            bpy.context.scene["unity_model_format"] = self.extension
+        if append:
+            if material_request:
+                _apply_unity_materials(material_request, imported_objects)
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in imported_objects:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = next((obj for obj in imported_objects if not obj.parent), imported_objects[0])
+            return True
+        bpy.context.scene["unity_model_path"] = self.model_path
+        bpy.context.scene["unity_model_format"] = self.extension
         requires_baked_static_export = requires_baked_static_export or any(
             bool(obj.get(_BRIDGE_BAKED_STATIC_MARKER, False))
             for obj in bpy.context.scene.objects
         )
-        if not append or requires_baked_static_export:
-            bpy.context.scene["unity_bridge_requires_baked_static_export"] = (
-                requires_baked_static_export
-            )
+        bpy.context.scene["unity_bridge_requires_baked_static_export"] = requires_baked_static_export
 
         bpy.context.tool_settings.mesh_select_mode = (False, False, True)
         bpy.ops.object.select_all(action="DESELECT")
@@ -1641,7 +1638,7 @@ class UnityModelExporter:
             self.apply_textures()
 
         if material_request:
-            _apply_unity_materials(material_request, imported_objects if append else None)
+            _apply_unity_materials(material_request)
 
         if not _SKIP_VIEW_FRAME:
             screen = bpy.context.screen
@@ -1665,11 +1662,6 @@ class UnityModelExporter:
                         print(f"BLENDER_BRIDGE_WARN: view_selected failed: {ex}")
 
         bpy.ops.object.select_all(action="DESELECT")
-        if append:
-            for obj in imported_objects:
-                obj.select_set(True)
-            bpy.context.view_layer.objects.active = imported_objects[0]
-
         try:
             bpy.ops.ed.undo_history_clear()
         except Exception as ex:
@@ -1678,8 +1670,7 @@ class UnityModelExporter:
                 print(f"[BRIDGE_PROFILE] undo_history_clear skipped: {ex}")
 
         _plog("load_model end")
-        if not append:
-            _capture_transform_baseline()
+        _capture_transform_baseline()
         print(f"Loaded '{self.filename}'")
 
     def apply_textures(self):
@@ -1881,6 +1872,7 @@ def _run_unity_load(model_path: str, append=False):
 
 
 if __name__ == "__main__":
+    bpy.context.preferences.view.show_splash = False
     if __file__:
         os.environ.setdefault("BLENDER_BRIDGE_INJECTOR", os.path.abspath(__file__))
     register()
